@@ -1,0 +1,39 @@
+diff --git a/gpio.c b/gpio.c
+index dbc9a8f..062795e 100644
+--- a/gpio.c
++++ b/gpio.c
+@@ -95,11 +95,12 @@ static int ccat_gpio_get(struct gpio_chip *chip, unsigned nr)
+ 	return value;
+ }
+ 
+-static void ccat_gpio_set(struct gpio_chip *chip, unsigned nr, int val)
++static int ccat_gpio_set(struct gpio_chip *chip, unsigned nr, int val)
+ {
+ 	struct ccat_gpio *gdev = container_of(chip, struct ccat_gpio, chip);
+ 
+ 	set_bit_in_register(&gdev->lock, gdev->ioaddr, nr, val);
++	return 0;
+ }
+ 
+ static const struct gpio_chip ccat_gpio_chip = {
+diff --git a/module.c b/module.c
+index f652858..fd13acb 100644
+--- a/module.c
++++ b/module.c
+@@ -392,7 +392,7 @@ static int ccat_eim_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
+-static int ccat_eim_remove(struct platform_device *pdev)
++static void ccat_eim_remove(struct platform_device *pdev)
+ {
+ 	struct ccat_device *ccatdev = platform_get_drvdata(pdev);
+ 
+@@ -401,7 +401,6 @@ static int ccat_eim_remove(struct platform_device *pdev)
+ 		iounmap(ccatdev->bar_0);
+ 		release_mem_region(CCAT_EIM_ADDR, CCAT_EIM_LEN);
+ 	}
+-	return 0;
+ }
+ 
+ static const struct of_device_id bhf_eim_ccat_ids[] = {

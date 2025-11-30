@@ -1,0 +1,362 @@
+diff --git a/Documentation/devicetree/bindings/net/beckhoff,phy-link-aggregator.yaml b/Documentation/devicetree/bindings/net/beckhoff,phy-link-aggregator.yaml
+new file mode 100644
+index 000000000000..a7924cb06bd9
+--- /dev/null
++++ b/Documentation/devicetree/bindings/net/beckhoff,phy-link-aggregator.yaml
+@@ -0,0 +1,49 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/net/beckhoff,phy-link-aggregator.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Beckhoff PHY Link Aggregator
++
++maintainers:
++  - Andreas Galauner <andreas@galauner.de>
++
++description: |
++  A device that monitors multiple PHY devices and controls a master
++  network interface's carrier state based on the link state of the
++  monitored PHYs. The master interface will report link up only when
++  at least one slave PHY has an active link.
++
++properties:
++  compatible:
++    const: beckhoff,phy-link-aggregator
++
++  master-eth:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description:
++      Phandle to the master ethernet device whose carrier state will
++      be controlled based on slave PHY link states.
++
++  slave-phys:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    description:
++      List of phandles to PHY devices to monitor. The master interface
++      carrier will be enabled when any of these PHYs report link up.
++    minItems: 1
++    maxItems: 32
++
++required:
++  - compatible
++  - master-eth
++  - slave-phys
++
++additionalProperties: false
++
++examples:
++  - |
++    phy_link_aggregator {
++        compatible = "beckhoff,phy-link-aggregator";
++        master-eth = <&fec>;
++        slave-phys = <&ethphy1>, <&ethphy2>;
++    };
+diff --git a/drivers/net/phy/Kconfig b/drivers/net/phy/Kconfig
+index 392749aae54d..b1257770a949 100644
+--- a/drivers/net/phy/Kconfig
++++ b/drivers/net/phy/Kconfig
+@@ -469,3 +469,20 @@ endif # PHYLIB
+ config MICREL_KS8995MA
+ 	tristate "Micrel KS8995MA 5-ports 10/100 managed Ethernet switch"
+ 	depends on SPI
++
++config BECKHOFF_PHY_LINK_AGG
++	tristate "Beckhoff PHY Link Aggregator"
++	depends on OF
++	help
++	  This driver provides link aggregation for multiple PHY devices,
++	  controlling a master network interface's carrier state based on
++	  whether any of the monitored slave PHYs have an active link.
++
++	  This is useful for switch-like configurations where the CPU
++	  ethernet port should only report link up if at least one of
++	  the external PHY ports has an active connection.
++
++	  To compile this driver as a module, choose M here: the module
++	  will be called beckhoff-phy-link-agg.
++
++	  If unsure, say N.
+diff --git a/drivers/net/phy/Makefile b/drivers/net/phy/Makefile
+index b4795aaf9c1c..5e316a585c21 100644
+--- a/drivers/net/phy/Makefile
++++ b/drivers/net/phy/Makefile
+@@ -99,3 +99,4 @@ obj-$(CONFIG_STE10XP)		+= ste10Xp.o
+ obj-$(CONFIG_TERANETICS_PHY)	+= teranetics.o
+ obj-$(CONFIG_VITESSE_PHY)	+= vitesse.o
+ obj-$(CONFIG_XILINX_GMII2RGMII) += xilinx_gmii2rgmii.o
++obj-$(CONFIG_BECKHOFF_PHY_LINK_AGG) += beckhoff-phy-link-agg.o
+diff --git a/drivers/net/phy/beckhoff-phy-link-agg.c b/drivers/net/phy/beckhoff-phy-link-agg.c
+new file mode 100644
+index 000000000000..9129a691fddd
+--- /dev/null
++++ b/drivers/net/phy/beckhoff-phy-link-agg.c
+@@ -0,0 +1,267 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Beckhoff PHY Link Aggregator Driver
++ *
++ * Copyright (C) 2025 Andreas Galauner <andreas@galauner.de>
++ *
++ * This driver monitors multiple PHY devices and controls a master network
++ * interface's carrier state based on whether any of the monitored slave PHYs
++ * have an active link.
++ */
++
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/of.h>
++#include <linux/of_mdio.h>
++#include <linux/of_net.h>
++#include <linux/phy.h>
++#include <linux/netdevice.h>
++#include <linux/etherdevice.h>
++
++/**
++ * struct phy_link_agg - PHY link aggregator private data
++ * @dev: Device pointer
++ * @master_netdev: Master network device whose carrier is controlled
++ * @slave_phys: Array of slave PHY devices to monitor
++ * @num_slaves: Number of slave PHYs
++ * @lock: Mutex to protect state updates
++ * @master_should_be_up: Current desired state of master carrier
++ */
++struct phy_link_agg {
++	struct device *dev;
++	struct net_device *master_netdev;
++	struct phy_device **slave_phys;
++	int num_slaves;
++	struct mutex lock;
++	bool master_should_be_up;
++};
++
++/**
++ * phy_link_agg_update_master() - Update master interface carrier state
++ * @agg: PHY link aggregator context
++ *
++ * Checks all slave PHY link states and enables master carrier if any
++ * slave has link, disables it if all slaves are down.
++ */
++static void phy_link_agg_update_master(struct phy_link_agg *agg)
++{
++	bool any_link_up = false;
++	int i;
++
++	mutex_lock(&agg->lock);
++
++	/* Check if any slave PHY has link */
++	for (i = 0; i < agg->num_slaves; i++) {
++		struct phy_device *phydev = agg->slave_phys[i];
++		
++		if (!phydev)
++			continue;
++
++		if (phydev->link) {
++			any_link_up = true;
++			dev_dbg(agg->dev, "PHY %s has link\n",
++				phydev_name(phydev));
++			break;
++		}
++	}
++
++	/* Update master interface carrier if state changed */
++	if (any_link_up && !agg->master_should_be_up) {
++		dev_info(agg->dev, "Slave link up, enabling master carrier\n");
++		netif_carrier_on(agg->master_netdev);
++		agg->master_should_be_up = true;
++	} else if (!any_link_up && agg->master_should_be_up) {
++		dev_info(agg->dev, "All slave links down, disabling master carrier\n");
++		netif_carrier_off(agg->master_netdev);
++		agg->master_should_be_up = false;
++	}
++
++	mutex_unlock(&agg->lock);
++}
++
++/**
++ * phy_link_agg_link_change_notify() - PHY link change callback
++ * @phydev: PHY device that changed state
++ * @link: New link state
++ *
++ * Called by the PHY state machine when a monitored PHY's link state changes.
++ */
++static void phy_link_agg_link_change_notify(struct phy_device *phydev, bool link)
++{
++	struct phy_link_agg *agg = phydev->priv;
++
++	if (!agg) {
++		phydev_warn(phydev, "Link change notify called with NULL aggregator\n");
++		return;
++	}
++
++	dev_dbg(agg->dev, "PHY %s link change: %s\n",
++		phydev_name(phydev), link ? "up" : "down");
++
++	phy_link_agg_update_master(agg);
++}
++
++static int phy_link_agg_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct device_node *master_node, *phy_node;
++	struct phy_link_agg *agg;
++	int ret, i, count;
++
++	if (!np) {
++		dev_err(dev, "No device tree node\n");
++		return -ENODEV;
++	}
++
++	agg = devm_kzalloc(dev, sizeof(*agg), GFP_KERNEL);
++	if (!agg)
++		return -ENOMEM;
++
++	agg->dev = dev;
++	mutex_init(&agg->lock);
++	platform_set_drvdata(pdev, agg);
++
++	/* Get master ethernet device reference */
++	master_node = of_parse_phandle(np, "master-eth", 0);
++	if (!master_node) {
++		dev_err(dev, "Missing master-eth property\n");
++		return -EINVAL;
++	}
++
++	agg->master_netdev = of_find_net_device_by_node(master_node);
++	of_node_put(master_node);
++	if (!agg->master_netdev) {
++		dev_info(dev, "Master network device not yet available, deferring probe\n");
++		return -EPROBE_DEFER;
++	}
++
++	/* Count slave PHYs */
++	count = of_count_phandle_with_args(np, "slave-phys", NULL);
++	if (count <= 0) {
++		dev_err(dev, "No slave PHYs specified or invalid slave-phys property\n");
++		ret = -EINVAL;
++		goto err_put_netdev;
++	}
++
++	agg->num_slaves = count;
++	agg->slave_phys = devm_kcalloc(dev, count, sizeof(*agg->slave_phys),
++				       GFP_KERNEL);
++	if (!agg->slave_phys) {
++		ret = -ENOMEM;
++		goto err_put_netdev;
++	}
++
++	/* Get and configure slave PHY devices */
++	for (i = 0; i < count; i++) {
++		phy_node = of_parse_phandle(np, "slave-phys", i);
++		if (!phy_node) {
++			dev_err(dev, "Failed to get slave PHY %d phandle\n", i);
++			ret = -EINVAL;
++			goto err_cleanup_phys;
++		}
++
++		agg->slave_phys[i] = of_phy_find_device(phy_node);
++		of_node_put(phy_node);
++
++		if (!agg->slave_phys[i]) {
++			dev_info(dev, "Slave PHY %d not yet available, deferring probe\n", i);
++			ret = -EPROBE_DEFER;
++			goto err_cleanup_phys;
++		}
++
++		dev_info(dev, "Monitoring slave PHY %d: %s\n", 
++			 i, phydev_name(agg->slave_phys[i]));
++
++		/* Store our context in PHY private data */
++		agg->slave_phys[i]->priv = agg;
++
++		/* Register our callback for link changes */
++		agg->slave_phys[i]->phy_link_change = phy_link_agg_link_change_notify;
++
++		/* Ensure PHY is started if not already running */
++		if (agg->slave_phys[i]->state == PHY_DOWN ||
++		    agg->slave_phys[i]->state == PHY_READY) {
++			phy_start(agg->slave_phys[i]);
++		}
++	}
++
++	dev_info(dev, "Successfully initialized, monitoring %d slave PHY(s) for master interface %s\n",
++		 agg->num_slaves, netdev_name(agg->master_netdev));
++
++	/* Perform initial link state check and update master carrier */
++	phy_link_agg_update_master(agg);
++
++	return 0;
++
++err_cleanup_phys:
++	/* Clean up any PHYs we successfully acquired */
++	for (i = 0; i < count; i++) {
++		if (agg->slave_phys[i]) {
++			agg->slave_phys[i]->phy_link_change = NULL;
++			agg->slave_phys[i]->priv = NULL;
++			put_device(&agg->slave_phys[i]->mdio.dev);
++		}
++	}
++err_put_netdev:
++	dev_put(agg->master_netdev);
++	return ret;
++}
++
++static void phy_link_agg_remove(struct platform_device *pdev)
++{
++	struct phy_link_agg *agg = platform_get_drvdata(pdev);
++	int i;
++
++	if (!agg)
++		return;
++
++	dev_info(agg->dev, "Removing PHY link aggregator\n");
++
++	mutex_lock(&agg->lock);
++
++	/* Unregister callbacks and release PHY devices */
++	for (i = 0; i < agg->num_slaves; i++) {
++		if (agg->slave_phys[i]) {
++			dev_dbg(agg->dev, "Releasing slave PHY %d: %s\n",
++				i, phydev_name(agg->slave_phys[i]));
++			
++			agg->slave_phys[i]->phy_link_change = NULL;
++			agg->slave_phys[i]->priv = NULL;
++			put_device(&agg->slave_phys[i]->mdio.dev);
++			agg->slave_phys[i] = NULL;
++		}
++	}
++
++	/* Release master netdev reference */
++	if (agg->master_netdev) {
++		dev_put(agg->master_netdev);
++		agg->master_netdev = NULL;
++	}
++
++	mutex_unlock(&agg->lock);
++
++	dev_info(agg->dev, "PHY link aggregator removed\n");
++}
++
++static const struct of_device_id phy_link_agg_of_match[] = {
++	{ .compatible = "beckhoff,phy-link-aggregator" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, phy_link_agg_of_match);
++
++static struct platform_driver phy_link_agg_driver = {
++	.driver = {
++		.name = "beckhoff-phy-link-agg",
++		.of_match_table = phy_link_agg_of_match,
++	},
++	.probe = phy_link_agg_probe,
++	.remove = phy_link_agg_remove,
++};
++
++module_platform_driver(phy_link_agg_driver);
++
++MODULE_AUTHOR("Andreas Galauner <andreas@galauner.de>");
++MODULE_DESCRIPTION("Beckhoff PHY Link Aggregator Driver");
++MODULE_LICENSE("GPL");
++MODULE_ALIAS("platform:beckhoff-phy-link-agg");

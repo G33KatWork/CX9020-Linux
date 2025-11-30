@@ -1,0 +1,204 @@
+diff --git a/arch/arm/boot/dts/nxp/imx/imx53-cx9020.dts b/arch/arm/boot/dts/nxp/imx/imx53-cx9020.dts
+index 0814f5665a59..cd51262e19d6 100644
+--- a/arch/arm/boot/dts/nxp/imx/imx53-cx9020.dts
++++ b/arch/arm/boot/dts/nxp/imx/imx53-cx9020.dts
+@@ -12,7 +12,7 @@ / {
+ 	compatible = "bhf,cx9020", "fsl,imx53";
+ 
+ 	chosen {
+-		stdout-path = &uart2;
++		stdout-path = &uart4;
+ 	};
+ 
+ 	memory@70000000 {
+@@ -21,6 +21,12 @@ memory@70000000 {
+ 		      <0xb0000000 0x20000000>;
+ 	};
+ 
++	ccat {
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_ccat>;
++		compatible = "bhf,emi-ccat";
++	};
++
+ 	display-0 {
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+@@ -128,6 +134,12 @@ reg_usb_vbus: regulator-vbus {
+ 		gpio = <&gpio7 8 GPIO_ACTIVE_HIGH>;
+ 		enable-active-high;
+ 	};
++
++	phy_link_aggregator {
++		compatible = "beckhoff,phy-link-aggregator";
++		master-eth = <&fec>;
++		slave-phys = <&switch_port1_phy>, <&switch_port2_phy>;
++	};
+ };
+ 
+ &esdhc1 {
+@@ -152,6 +164,31 @@ &fec {
+ 	phy-mode = "rmii";
+ 	phy-reset-gpios = <&gpio7 6 GPIO_ACTIVE_LOW>;
+ 	status = "okay";
++
++	fixed-link {
++		speed = <100>;
++		full-duplex;
++	};
++
++	mdio {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		/* External port 1 PHY */
++		switch_port1_phy: ethernet-phy@1 {
++			reg = <1>;
++		};
++
++		/* External port 2 PHY */
++		switch_port2_phy: ethernet-phy@2 {
++			reg = <2>;
++		};
++
++		/* Switch chip internal PHY - port connected to CPU */
++		switch_cpu_phy: ethernet-phy@3 {
++			reg = <3>;
++		};
++	};
+ };
+ 
+ &i2c2 {
+@@ -171,6 +208,12 @@ &uart2 {
+ 	status = "okay";
+ };
+ 
++&uart4 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_uart4>;
++	status = "okay";
++};
++
+ &usbh1 {
+ 	vbus-supply = <&reg_usb_vbus>;
+ 	phy_type = "utmi";
+@@ -186,6 +229,29 @@ &vpu {
+ 	status = "okay";
+ };
+ 
++&ecspi2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_ecspi2 &pinctrl_ecspi2_cs>;
++	cs-gpios = <&gpio5 29 GPIO_ACTIVE_LOW>;
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	m25p40: flash@0 {
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		#address-cells = <1>;
++		#size-cells = <1>;
++
++		partition@0 {
++			label = "celoader";
++			reg = <0x00000000 0x00080000>;
++			read-only;
++		};
++	};
++};
++
+ &iomuxc {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pinctrl_hog>;
+@@ -200,6 +266,63 @@ MX53_PAD_EIM_D24__GPIO3_24              0x1e4
+ 		>;
+ 	};
+ 
++	pinctrl_ccat: ccatgrp {
++		fsl,pins = <
++			MX53_PAD_EIM_OE__EMI_WEIM_OE            0xe4
++			MX53_PAD_EIM_WAIT__EMI_WEIM_WAIT        0x1e0
++			MX53_PAD_EIM_LBA__EMI_WEIM_LBA          0xe4
++			MX53_PAD_EIM_RW__EMI_WEIM_RW            0xe4
++			MX53_PAD_EIM_EB0__EMI_WEIM_EB_0         0xe4
++			MX53_PAD_EIM_EB1__EMI_WEIM_EB_1         0xe4
++			MX53_PAD_EIM_EB2__EMI_WEIM_EB_2         0x1e4
++			MX53_PAD_EIM_EB3__EMI_WEIM_EB_3         0x1e4
++			MX53_PAD_EIM_CS0__EMI_WEIM_CS_0         0xe4
++			MX53_PAD_EIM_CS1__EMI_WEIM_CS_1         0xe4
++			MX53_PAD_EIM_A16__EMI_WEIM_A_16         0xe4
++			MX53_PAD_EIM_A17__EMI_WEIM_A_17         0xe4
++			MX53_PAD_EIM_A18__EMI_WEIM_A_18         0xe4
++			MX53_PAD_EIM_A19__EMI_WEIM_A_19         0xe4
++			MX53_PAD_EIM_A20__EMI_WEIM_A_20         0xe4
++			MX53_PAD_EIM_A21__EMI_WEIM_A_21         0xe4
++			MX53_PAD_EIM_A22__EMI_WEIM_A_22         0xe4
++			MX53_PAD_EIM_DA0__EMI_NAND_WEIM_DA_0    0xa4
++			MX53_PAD_EIM_DA1__EMI_NAND_WEIM_DA_1    0xa4
++			MX53_PAD_EIM_DA2__EMI_NAND_WEIM_DA_2    0xa4
++			MX53_PAD_EIM_DA3__EMI_NAND_WEIM_DA_3    0xa4
++			MX53_PAD_EIM_DA4__EMI_NAND_WEIM_DA_4    0xa4
++			MX53_PAD_EIM_DA5__EMI_NAND_WEIM_DA_5    0xa4
++			MX53_PAD_EIM_DA6__EMI_NAND_WEIM_DA_6    0xa4
++			MX53_PAD_EIM_DA7__EMI_NAND_WEIM_DA_7    0xa4
++			MX53_PAD_EIM_DA8__EMI_NAND_WEIM_DA_8    0xa4
++			MX53_PAD_EIM_DA9__EMI_NAND_WEIM_DA_9    0xa4
++			MX53_PAD_EIM_DA10__EMI_NAND_WEIM_DA_10	0xa4
++			MX53_PAD_EIM_DA11__EMI_NAND_WEIM_DA_11  0xa4
++			MX53_PAD_EIM_DA12__EMI_NAND_WEIM_DA_12  0xa4
++			MX53_PAD_EIM_DA13__EMI_NAND_WEIM_DA_13  0xa4
++			MX53_PAD_EIM_DA14__EMI_NAND_WEIM_DA_14  0xa4
++			MX53_PAD_EIM_DA15__EMI_NAND_WEIM_DA_15  0xa4
++			MX53_PAD_PATA_DATA0__EMI_NANDF_D_0      0xa4
++			MX53_PAD_PATA_DATA1__EMI_NANDF_D_1      0xa4
++			MX53_PAD_PATA_DATA2__EMI_NANDF_D_2      0xa4
++			MX53_PAD_PATA_DATA3__EMI_NANDF_D_3      0xa4
++			MX53_PAD_PATA_DATA4__EMI_NANDF_D_4      0xa4
++			MX53_PAD_PATA_DATA5__EMI_NANDF_D_5      0xa4
++			MX53_PAD_PATA_DATA6__EMI_NANDF_D_6      0xa4
++			MX53_PAD_PATA_DATA7__EMI_NANDF_D_7      0xa4
++			MX53_PAD_PATA_DATA8__EMI_NANDF_D_8      0xa4
++			MX53_PAD_PATA_DATA9__EMI_NANDF_D_9      0xa4
++			MX53_PAD_PATA_DATA10__EMI_NANDF_D_10    0xa4
++			MX53_PAD_PATA_DATA11__EMI_NANDF_D_11    0xa4
++			MX53_PAD_PATA_DATA12__EMI_NANDF_D_12    0xa4
++			MX53_PAD_PATA_DATA13__EMI_NANDF_D_13    0xa4
++			MX53_PAD_PATA_DATA14__EMI_NANDF_D_14    0xa4
++			MX53_PAD_PATA_DATA15__EMI_NANDF_D_15    0xa4
++			MX53_PAD_NANDF_CLE__GPIO6_7             0x00000001
++			MX53_PAD_NANDF_WP_B__GPIO6_9            0x00000001
++			MX53_PAD_NANDF_ALE__GPIO6_8             0x00000001
++		>;
++	};
++
+ 	pinctrl_esdhc1: esdhc1grp {
+ 		fsl,pins = <
+ 			MX53_PAD_SD1_DATA0__ESDHC1_DAT0		0x1d5
+@@ -292,4 +415,25 @@ MX53_PAD_EIM_D28__UART2_RTS 0x1e4
+ 			MX53_PAD_EIM_D29__UART2_CTS 0x1e4
+ 		>;
+ 	};
++
++	pinctrl_uart4: uart4grp {
++		fsl,pins = <
++			MX53_PAD_CSI0_DAT13__UART4_RXD_MUX 0x1e4
++			MX53_PAD_KEY_COL0__UART4_TXD_MUX 0x1e4
++		>;
++	};
++
++	pinctrl_ecspi2: ecspi2grp {
++		fsl,pins = <
++			MX53_PAD_CSI0_DAT10__ECSPI2_MISO	0x104
++			MX53_PAD_CSI0_DAT9__ECSPI2_MOSI	0x104
++			MX53_PAD_CSI0_DAT8__ECSPI2_SCLK	0x104
++		>;
++	};
++
++	pinctrl_ecspi2_cs: ecspi2csgrp {
++		fsl,pins = <
++			MX53_PAD_CSI0_DAT11__GPIO5_29 0x184
++		>;
++	};
+ };
