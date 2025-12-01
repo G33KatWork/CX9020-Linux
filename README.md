@@ -244,7 +244,7 @@ The firstboot setup is implemented via:
 
 ### Network Configuration
 
-The system uses systemd-networkd. The default configuration enables DHCP on the `end0` interface (EtherCAT master port).
+The system uses systemd-networkd. The default configuration enables DHCP on the `end0` interface.
 
 To customize, edit `rootfs-overlay/etc/systemd/network/10-end0.network` before building, or modify `/etc/systemd/network/10-end0.network` on the running system.
 
@@ -453,7 +453,6 @@ The boot partition contains:
 - `zImage` - Linux kernel
 - `imx53-cx9020.dtb` - Device tree blob
 - `boot.scr` - U-Boot boot script (if `boot.cmd` exists)
-- `uEnv.txt` - U-Boot environment variables (if exists)
 - Any files from `bootfs-overlay/`
 
 #### Add Kernel Patches
@@ -473,7 +472,7 @@ Place `.patch` files in `patches/ccat/` - they will be applied automatically aft
 ```bash
 make uboot-menuconfig  # Interactive configuration
 # Save and exit
-# Changes are saved to build/u-boot-*/configs/mx53cx9020_defconfig
+# The .config is used for subsequent builds
 ```
 
 #### Change Kernel Config
